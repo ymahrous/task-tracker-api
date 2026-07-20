@@ -1,4 +1,4 @@
-# Task Tracker API & Frontend - Assignment 2
+# Task Tracker API (frontend provided)
 
 ## Why PostgreSQL?
 While SQLite is great for local development, real-world applications require databases that can handle multiple concurrent users, scale vertically, and persist data reliably in the cloud. PostgreSQL is a robust, open-source relational database that provides these enterprise-level features, making it the standard choice for production backends.
