@@ -1,7 +1,9 @@
 from typing import Optional
 from pydantic import BaseModel
+from sqlalchemy.orm import declarative_base
 from sqlalchemy import Column, Integer, String, Boolean
 
+Base = declarative_base()
 
 class TaskCreate(BaseModel):
     title: str

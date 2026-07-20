@@ -1,11 +1,16 @@
+import os
 import requests
 import streamlit as st
+from dotenv import load_dotenv
 
 # Configuration for the FastAPI Backend
-API_URL = "http://localhost:8000/tasks"
+load_dotenv()
+
+BASE_URL = os.getenv("API_URL")
+API_URL = f"{BASE_URL}/tasks" if BASE_URL else "http://localhost:8000/tasks"  # Default to localhost if not set
 
 # --- Page Setup ---
-st.set_page_config(page_title="Task Tracker", page_title="✅", layout="centered")
+st.set_page_config(page_title="Task Tracker", layout="centered")
 st.title("✅ Task Tracker")
 
 # --- Helper Functions ---

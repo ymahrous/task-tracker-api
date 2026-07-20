@@ -1,16 +1,16 @@
 import os
 import logging
-from models import TaskModel
-from dotenv import load_dotenv
 from typing import Optional, List, Dict, Any
+from sqlalchemy import create_engine, Column, Integer, String, Boolean, inspect
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
-from sqlalchemy import create_engine, Column, Integer, String, Boolean
+from dotenv import load_dotenv
 
 # Configure logging
 logger = logging.getLogger(__name__)
 
 # --- Database Connection Setup ---
 load_dotenv()
+
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 if not DATABASE_URL:
@@ -19,18 +19,40 @@ if not DATABASE_URL:
 
 logger.info(f"Connecting to PostgreSQL database...")
 
-# create_engine manages the connection pool to the cloud database
 engine = create_engine(DATABASE_URL, echo=False)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
 
+# --- SQLAlchemy Model ---
+class TaskModel(Base):
+    __tablename__ = "tasks"
+    # FORCE POSTGRES TO USE THE 'public' SCHEMA EXPLICITLY
+    __table_args__ = {'schema': 'public'} 
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String, nullable=False)
+    done = Column(Boolean, nullable=False, default=False)
+
 # --- Database Setup ---
 def init_db():
     """Creates the table and seeds initial data if the database is empty."""
     logger.info("Initializing database tables...")
-    # This safely creates the table if it doesn't exist
-    Base.metadata.create_all(bind=engine)
+    
+    try:
+        Base.metadata.create_all(bind=engine)
+        
+        # VERIFY THE TABLE ACTUALLY EXISTS BEFORE PROCEEDING
+        inspector = inspect(engine)
+        if 'tasks' not in inspector.get_table_names(schema='public'):
+            logger.error("!!! CRITICAL: 'tasks' table does not exist after create_all() ran.")
+            logger.error("Your database user likely does not have CREATE TABLE permissions.")
+            return
+            
+        logger.info("Table creation/check complete.")
+    except Exception as e:
+        logger.error(f"!!! FAILED TO CREATE TABLE: {e}")
+        return
     
     db = SessionLocal()
     try:
