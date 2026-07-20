@@ -1,141 +1,68 @@
-import sqlite3
+import logging
+import database
+from typing import Optional
 from pydantic import BaseModel
-from fastapi import FastAPI, HTTPException
+from sqlalchemy.orm import Session
+from models import TaskCreate, TaskUpdate
+from fastapi import FastAPI, HTTPException, Depends
 
+# --- Logging Configuration ---
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
+logger = logging.getLogger(__name__)
+
+# --- FastAPI App ---
 app = FastAPI()
 
-# Helper function to connect to the database
-def get_db_connection():
-    conn = sqlite3.connect('tasks.db')
-    # This enables column access by name: row['column_name']
-    conn.row_factory = sqlite3.Row
-    return conn
-
-# Startup event to initialize DB and seed data
 @app.on_event("startup")
 def startup():
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    
-    # Create the table if it doesn't exist
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS tasks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            done BOOLEAN NOT NULL DEFAULT 0
-        )
-    ''')
-    
-    # Check if the table is empty
-    cursor.execute('SELECT COUNT(*) FROM tasks')
-    count = cursor.fetchone()[0]
-    
-    # Insert example tasks only if the table is empty
-    if count == 0:
-        cursor.execute('INSERT INTO tasks (title, done) VALUES (?, ?)', ('Buy groceries', 0))
-        cursor.execute('INSERT INTO tasks (title, done) VALUES (?, ?)', ('Read a book', 1))
-        cursor.execute('INSERT INTO tasks (title, done) VALUES (?, ?)', ('Walk the dog', 0))
-    
-    conn.commit()
-    conn.close()
+    logger.info("Starting up application...")
+    database.init_db()
 
-# Pydantic model for input validation
-class TaskCreate(BaseModel):
-    title: str
-    done: bool = False
-
-class TaskUpdate(BaseModel):
-    title: str | None = None
-    done: bool | None = None
-
+# --- API Routes ---
 @app.get("/tasks")
-def get_tasks(search: Optional[str] = None, done: Optional[bool] = None):
-    conn = get_db_connection()
-    
-    query = 'SELECT * FROM tasks WHERE 1=1' # 1=1 makes it easy to append AND conditions
-    params = []
-    
-    if search:
-        query += ' AND title LIKE ?'
-        params.append(f'%{search}%')
-        
+def get_tasks(search: Optional[str] = None, done: Optional[bool] = None, db: Session = Depends(database.get_db)):
+    if search is not None:
+        logger.info(f"GET /tasks - Search: '{search}', Done: {done}")
     if done is not None:
-        # SQLite uses 1/0 for booleans
-        query += ' AND done = ?'
-        params.append(1 if done else 0)
-        
-    tasks = conn.execute(query, params).fetchall()
-    conn.close()
-    
-    return [dict(task) for task in tasks]
+        logger.info(f"GET /tasks - Done: {done}")
+    return database.get_all_tasks(db, search=search, done=done)
 
 @app.get("/tasks/{task_id}")
-def get_task(task_id: int):
-    conn = get_db_connection()
-    task = conn.execute('SELECT * FROM tasks WHERE id = ?', (task_id,)).fetchone()
-    conn.close()
-    
-    if task is None:
+def get_task(task_id: int, db: Session = Depends(database.get_db)):
+    logger.info(f"GET /tasks/{task_id}")
+    task = database.get_task_by_id(db, task_id)
+    if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-        
-    return dict(task)
+    return task
 
 @app.post("/tasks", status_code=201)
-def create_task(task: TaskCreate):
+def create_task(task: TaskCreate, db: Session = Depends(database.get_db)):
+    logger.info(f"POST /tasks - Title: '{task.title}'")
     if not task.title.strip():
+        logger.warning("Attempted to create task with empty title")
         raise HTTPException(status_code=400, detail="Title cannot be empty")
-        
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute('INSERT INTO tasks (title, done) VALUES (?, ?)', (task.title, task.done))
-    conn.commit()
-    
-    # Get the ID of the newly inserted row
-    new_task_id = cursor.lastrowid
-    
-    # Fetch the newly created task to return it
-    new_task = conn.execute('SELECT * FROM tasks WHERE id = ?', (new_task_id,)).fetchone()
-    conn.close()
-    
-    return dict(new_task)
+    return database.create_task_in_db(db, title=task.title, done=task.done)
 
 @app.put("/tasks/{task_id}")
-def update_task(task_id: int, task_update: TaskUpdate):
-    conn = get_db_connection()
-    
-    # Check if task exists
-    existing_task = conn.execute('SELECT * FROM tasks WHERE id = ?', (task_id,)).fetchone()
-    if existing_task is None:
-        conn.close()
+def update_task(task_id: int, task_update: TaskUpdate, db: Session = Depends(database.get_db)):
+    logger.info(f"PUT /tasks/{task_id}")
+    existing_task = database.get_task_by_id(db, task_id)
+    if not existing_task:
         raise HTTPException(status_code=404, detail="Task not found")
     
     # Merge existing data with new data
-    existing_task = dict(existing_task)
     new_title = task_update.title if task_update.title is not None else existing_task['title']
     new_done = task_update.done if task_update.done is not None else existing_task['done']
     
-    # Update the database
-    conn.execute('UPDATE tasks SET title = ?, done = ? WHERE id = ?', (new_title, new_done, task_id))
-    conn.commit()
-    
-    # Fetch updated task to return
-    updated_task = conn.execute('SELECT * FROM tasks WHERE id = ?', (task_id,)).fetchone()
-    conn.close()
-    
-    return dict(updated_task)
+    return database.update_task_in_db(db, task_id=task_id, title=new_title, done=new_done)
 
 @app.delete("/tasks/{task_id}", status_code=204)
-def delete_task(task_id: int):
-    conn = get_db_connection()
-    
-    # Check if task exists
-    task = conn.execute('SELECT * FROM tasks WHERE id = ?', (task_id,)).fetchone()
-    if task is None:
-        conn.close()
+def delete_task(task_id: int, db: Session = Depends(database.get_db)):
+    logger.info(f"DELETE /tasks/{task_id}")
+    was_deleted = database.delete_task_from_db(db, task_id)
+    if not was_deleted:
         raise HTTPException(status_code=404, detail="Task not found")
-        
-    conn.execute('DELETE FROM tasks WHERE id = ?', (task_id,))
-    conn.commit()
-    conn.close()
-    
-    return None # 204 No Content
+    return None
